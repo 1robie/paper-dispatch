@@ -9,6 +9,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.brigadier.tree.CommandNode;
@@ -22,6 +23,7 @@ import fr.robie.paperdispatch.requirement.PlayerOnlyRequirement;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
+import net.kyori.adventure.text.Component;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -112,6 +114,7 @@ public abstract class SubCommand<T extends Plugin> {
 
     private final List<SubCommand<T>> subCommands = new ArrayList<>();
     private final List<CommandRequirement<T>> requirements = new ArrayList<>();
+    private List<CommandRequirement<T>> inheritedExecutionRequirements = List.of();
     private boolean requiresConfirmation = false;
 
     private final List<Flag<?>> flags = new ArrayList<>();
@@ -398,6 +401,100 @@ public abstract class SubCommand<T extends Plugin> {
     }
 
     /**
+     * Adds a required argument with its own suggestions, e.g. {@link fr.robie.paperdispatch.suggestion.StaticSuggestions}.
+     *
+     * @param name         the argument name
+     * @param argumentType the Brigadier argument type
+     * @param suggestions  the suggestion provider, or {@code null} for the type's own suggestions
+     * @param <U>          the argument value type
+     */
+    protected <U> void addRequiredArgument(final @NotNull String name, final @NotNull ArgumentType<U> argumentType,
+                                           final @Nullable SuggestionProvider<CommandSourceStack> suggestions) {
+        Preconditions.checkNotNull(name, "Argument name cannot be null");
+        Preconditions.checkNotNull(argumentType, "Argument type cannot be null");
+        this.checkNotReservedName(name);
+        RequiredArgumentBuilder<CommandSourceStack, U> argument = Commands.argument(name, this.wrapIfFlagAware(argumentType));
+        if (suggestions != null) {
+            argument.suggests(suggestions);
+        }
+        this.addRequiredArgument(argument);
+    }
+
+    /**
+     * Adds an optional argument with its own suggestions, e.g. {@link fr.robie.paperdispatch.suggestion.StaticSuggestions}.
+     *
+     * @param name         the argument name
+     * @param argumentType the Brigadier argument type
+     * @param suggestions  the suggestion provider, or {@code null} for the type's own suggestions
+     * @param <U>          the argument value type
+     */
+    protected <U> void addOptionalArgument(final @NotNull String name, final @NotNull ArgumentType<U> argumentType,
+                                           final @Nullable SuggestionProvider<CommandSourceStack> suggestions) {
+        Preconditions.checkNotNull(name, "Argument name cannot be null");
+        Preconditions.checkNotNull(argumentType, "Argument type cannot be null");
+        this.checkNotReservedName(name);
+        RequiredArgumentBuilder<CommandSourceStack, U> argument = Commands.argument(name, this.wrapIfFlagAware(argumentType));
+        if (suggestions != null) {
+            argument.suggests(suggestions);
+        }
+        this.addOptionalArgument(argument);
+    }
+
+    /**
+     * Describes how to run this command and each nested sub-command, one line each, starting
+     * with this command: {@code name <required> [optional] [--bool] [--value <value>]}.
+     *
+     * @return the usage lines, this command first
+     */
+    @NotNull
+    public List<String> getUsages() {
+        List<String> usages = new ArrayList<>();
+        this.collectUsages(this.name, usages);
+        return List.copyOf(usages);
+    }
+
+    /**
+     * @return the usage line of this command alone
+     * @see #getUsages()
+     */
+    @NotNull
+    public String getUsage() {
+        return this.getUsages().getFirst();
+    }
+
+    private void collectUsages(@NotNull String prefix, @NotNull List<String> usages) {
+        StringBuilder line = new StringBuilder(prefix);
+        for (ArgumentBuilder<CommandSourceStack, ?> argument : this.requiredArguments) {
+            line.append(" <").append(argumentLabel(argument)).append('>');
+        }
+        for (ArgumentBuilder<CommandSourceStack, ?> argument : this.optionalArguments) {
+            line.append(" [").append(argumentLabel(argument)).append(']');
+        }
+        for (Flag<?> flag : this.flags) {
+            line.append(" [").append(Flag.toFlagToken(flag.getName()));
+            if (!flag.isBoolFlag()) {
+                line.append(" <").append(flag.getName()).append('>');
+            }
+            line.append(']');
+        }
+        usages.add(line.toString());
+        for (SubCommand<T> sub : this.subCommands) {
+            sub.collectUsages(prefix + " " + sub.getName(), usages);
+        }
+    }
+
+    @NotNull
+    private static String argumentLabel(@NotNull ArgumentBuilder<CommandSourceStack, ?> argument) {
+        if (argument instanceof RequiredArgumentBuilder<?, ?> required) {
+            return required.getName();
+        }
+        if (argument instanceof LiteralArgumentBuilder<?> literal) {
+            return literal.getLiteral();
+        }
+        return "?";
+    }
+
+    /**
      * Adds a required argument from a pre-built Brigadier builder.
      *
      * @param argument the argument builder
@@ -546,7 +643,43 @@ public abstract class SubCommand<T extends Plugin> {
     @NotNull
     protected abstract CommandResultType perform(@NotNull CommandDispatch<T> dispatch);
 
+    /**
+     * @return the requirements checked when this command runs rather than hiding it: those
+     *         inherited from enclosing commands, then this command's own
+     */
+    @NotNull
+    private List<CommandRequirement<T>> executionRequirements() {
+        List<CommandRequirement<T>> result = new ArrayList<>(this.inheritedExecutionRequirements);
+        for (CommandRequirement<T> requirement : this.requirements) {
+            if (!requirement.hidesCommand()) {
+                result.add(requirement);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * Checks the visible requirements, sending the first failing one's deny message.
+     *
+     * @return {@code true} if every requirement is met
+     */
+    private boolean checkExecutionRequirements(@NotNull CommandSourceStack source) {
+        for (CommandRequirement<T> requirement : this.executionRequirements()) {
+            if (!requirement.isMet(this.plugin, source)) {
+                Component message = requirement.getDenyMessage(this.plugin, source);
+                if (message != null) {
+                    source.getSender().sendMessage(message);
+                }
+                return false;
+            }
+        }
+        return true;
+    }
+
     private int executeWithFlags(ArgumentExecutor<T> executor, CommandContext<CommandSourceStack> context) {
+        if (!this.checkExecutionRequirements(context.getSource())) {
+            return 0;
+        }
         try {
             FlagContext flagCtx = this.buildFlagContext(context);
             CommandDispatch<T> dispatch = new CommandDispatch<>(this.plugin, context, flagCtx, this.flags);
@@ -692,15 +825,18 @@ public abstract class SubCommand<T extends Plugin> {
     private LiteralCommandNode<CommandSourceStack> buildCommandNode(String literal, boolean includeSubCommandAliases) {
         LiteralArgumentBuilder<CommandSourceStack> builder = Commands.literal(literal);
 
-        if (!this.requirements.isEmpty() || this.requiresConfirmation) {
-            Predicate<CommandSourceStack> predicate = this.requirements.isEmpty()
+        List<CommandRequirement<T>> hiding = this.requirements.stream().filter(CommandRequirement::hidesCommand).toList();
+        if (!hiding.isEmpty() || this.requiresConfirmation) {
+            Predicate<CommandSourceStack> predicate = hiding.isEmpty()
                     ? source -> true
-                    : source -> this.requirements.stream().allMatch(req -> req.isMet(this.plugin, source));
+                    : source -> hiding.stream().allMatch(req -> req.isMet(this.plugin, source));
 
             builder.requires(this.requiresConfirmation ? Commands.restricted(predicate) : predicate);
         }
 
+        List<CommandRequirement<T>> checkedOnExecution = this.executionRequirements();
         for (SubCommand<T> sub : this.subCommands) {
+            sub.inheritedExecutionRequirements = checkedOnExecution;
             builder.then(sub.build());
             if (includeSubCommandAliases) {
                 sub.buildAliases().forEach(builder::then);
@@ -1160,7 +1296,7 @@ public abstract class SubCommand<T extends Plugin> {
         @NotNull
         protected ArgumentExecutor<T> executor = dispatch -> CommandResultType.SUCCESS;
 
-        record ArgumentDefinition(String name, ArgumentType<?> type) {}
+        record ArgumentDefinition(String name, ArgumentType<?> type, @Nullable SuggestionProvider<CommandSourceStack> suggestions) {}
 
         protected SubCommandBuilder(@NotNull T plugin, @NotNull String name) {
             Preconditions.checkNotNull(plugin, "Plugin cannot be null");
@@ -1265,6 +1401,22 @@ public abstract class SubCommand<T extends Plugin> {
         }
 
         /**
+         * Requires a permission node while keeping the command visible: a sender without it is
+         * sent {@code denyMessage} when running the command or any of its sub-commands.
+         *
+         * @param permission  the permission node
+         * @param denyMessage the message sent on failure, or {@code null} to fail silently
+         * @return this builder
+         * @see CommandRequirement#withDenyMessage(CommandRequirement, Component)
+         */
+        @NotNull
+        public SubCommandBuilder<T> permission(@NotNull String permission, @Nullable Component denyMessage) {
+            Preconditions.checkNotNull(permission, "Permission cannot be null");
+            this.requirements.add(CommandRequirement.withDenyMessage(new PermissionRequirement<>(permission), denyMessage));
+            return this;
+        }
+
+        /**
          * Sets whether execution requires explicit confirmation.
          *
          * @return this builder
@@ -1313,7 +1465,7 @@ public abstract class SubCommand<T extends Plugin> {
         public <U> SubCommandBuilder<T> addRequiredArgument(@NotNull String name, @NotNull ArgumentType<U> type) {
             Preconditions.checkNotNull(name, "Argument name cannot be null");
             Preconditions.checkNotNull(type, "Argument type cannot be null");
-            this.requiredArgs.add(new ArgumentDefinition(name, type));
+            this.requiredArgs.add(new ArgumentDefinition(name, type, null));
             return this;
         }
 
@@ -1327,7 +1479,39 @@ public abstract class SubCommand<T extends Plugin> {
         public <U> SubCommandBuilder<T> addOptionalArgument(@NotNull String name, @NotNull ArgumentType<U> type) {
             Preconditions.checkNotNull(name, "Argument name cannot be null");
             Preconditions.checkNotNull(type, "Argument type cannot be null");
-            this.optionalArgs.add(new ArgumentDefinition(name, type));
+            this.optionalArgs.add(new ArgumentDefinition(name, type, null));
+            return this;
+        }
+
+        /**
+         * Adds a required argument with its own suggestions.
+         *
+         * @param suggestions the suggestion provider, or {@code null} for the type's own suggestions
+         * @param <U>         the argument value type
+         * @return this builder
+         */
+        @NotNull
+        public <U> SubCommandBuilder<T> addRequiredArgument(@NotNull String name, @NotNull ArgumentType<U> type,
+                                                            @Nullable SuggestionProvider<CommandSourceStack> suggestions) {
+            Preconditions.checkNotNull(name, "Argument name cannot be null");
+            Preconditions.checkNotNull(type, "Argument type cannot be null");
+            this.requiredArgs.add(new ArgumentDefinition(name, type, suggestions));
+            return this;
+        }
+
+        /**
+         * Adds an optional argument with its own suggestions.
+         *
+         * @param suggestions the suggestion provider, or {@code null} for the type's own suggestions
+         * @param <U>         the argument value type
+         * @return this builder
+         */
+        @NotNull
+        public <U> SubCommandBuilder<T> addOptionalArgument(@NotNull String name, @NotNull ArgumentType<U> type,
+                                                            @Nullable SuggestionProvider<CommandSourceStack> suggestions) {
+            Preconditions.checkNotNull(name, "Argument name cannot be null");
+            Preconditions.checkNotNull(type, "Argument type cannot be null");
+            this.optionalArgs.add(new ArgumentDefinition(name, type, suggestions));
             return this;
         }
 
@@ -1379,10 +1563,10 @@ public abstract class SubCommand<T extends Plugin> {
             cmd.addFlag(flag);
         }
         for (SubCommandBuilder.ArgumentDefinition arg : requiredArgs) {
-            cmd.addRequiredArgument(arg.name(), arg.type());
+            cmd.addRequiredArgument(arg.name(), arg.type(), arg.suggestions());
         }
         for (SubCommandBuilder.ArgumentDefinition arg : optionalArgs) {
-            cmd.addOptionalArgument(arg.name(), arg.type());
+            cmd.addOptionalArgument(arg.name(), arg.type(), arg.suggestions());
         }
     }
 

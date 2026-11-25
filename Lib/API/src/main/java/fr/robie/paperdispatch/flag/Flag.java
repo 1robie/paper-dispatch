@@ -3,8 +3,8 @@ package fr.robie.paperdispatch.flag;
 import com.google.common.base.Preconditions;
 import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import fr.robie.paperdispatch.suggestion.StaticSuggestions;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
-import io.papermc.paper.command.brigadier.MessageComponentSerializer;
 import net.kyori.adventure.text.Component;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -13,7 +13,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -179,20 +178,7 @@ public abstract class Flag<T> {
      */
     @NotNull
     public Flag<T> suggests(@NotNull String... values) {
-        Preconditions.checkNotNull(values, "Suggestion values array cannot be null");
-        Preconditions.checkArgument(values.length > 0, "At least one suggestion value is required");
-        for (String value : values) {
-            Preconditions.checkNotNull(value, "Suggestion value entry cannot be null");
-        }
-        this.suggestionProvider = (context, builder) -> {
-            String remaining = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
-            for (String value : values) {
-                if (remaining.isEmpty() || value.toLowerCase(java.util.Locale.ROOT).startsWith(remaining)) {
-                    builder.suggest(value);
-                }
-            }
-            return builder.buildFuture();
-        };
+        this.suggestionProvider = StaticSuggestions.of(values);
         return this;
     }
 
@@ -215,23 +201,7 @@ public abstract class Flag<T> {
      */
     @NotNull
     public Flag<T> suggests(@NotNull Map<String, Component> valuesWithTooltips) {
-        Preconditions.checkNotNull(valuesWithTooltips, "Suggestion map cannot be null");
-        Preconditions.checkArgument(!valuesWithTooltips.isEmpty(), "At least one suggestion value is required");
-        valuesWithTooltips.forEach((value, tooltip) -> {
-            Preconditions.checkNotNull(value, "Suggestion value cannot be null");
-            Preconditions.checkNotNull(tooltip, "Suggestion tooltip cannot be null");
-        });
-
-        Map<String, Component> copy = new LinkedHashMap<>(valuesWithTooltips);
-        this.suggestionProvider = (context, builder) -> {
-            String remaining = builder.getRemaining().toLowerCase(Locale.ROOT);
-            copy.forEach((value, tooltip) -> {
-                if (remaining.isEmpty() || value.toLowerCase(Locale.ROOT).startsWith(remaining)) {
-                    builder.suggest(value, MessageComponentSerializer.message().serialize(tooltip));
-                }
-            });
-            return builder.buildFuture();
-        };
+        this.suggestionProvider = StaticSuggestions.of(valuesWithTooltips);
         return this;
     }
 

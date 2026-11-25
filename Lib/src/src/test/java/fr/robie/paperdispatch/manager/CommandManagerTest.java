@@ -347,6 +347,40 @@ class CommandManagerTest {
         assertTrue(this.manager.getCommands(this.plugin).isEmpty());
     }
 
+    @Test
+    @DisplayName("A command tracked after the lifecycle window closed should be registered at once")
+    void testTrackAfterLifecycleWindowRegistersDynamically() throws ReflectiveOperationException {
+        java.lang.reflect.Field allows = org.bukkit.plugin.java.JavaPlugin.class.getDeclaredField("allowsLifecycleRegistration");
+        allows.setAccessible(true);
+        allows.setBoolean(this.plugin, true);
+
+        this.manager.trackCommand(this.command("early"));
+        this.manager.flushRegistrations();
+        this.messages.clear();
+
+        allows.setBoolean(this.plugin, false);
+        this.manager.trackCommand(this.command("late"));
+
+        assertTrue(this.messages.stream().anyMatch(m -> m.contains("Registering 1 commands dynamically")),
+                "the late command must not wait for a COMMANDS event that will not come: " + this.messages);
+    }
+
+    @Test
+    @DisplayName("A command tracked while the lifecycle window is open should wait for the COMMANDS event")
+    void testTrackDuringLifecycleWindowWaits() throws ReflectiveOperationException {
+        java.lang.reflect.Field allows = org.bukkit.plugin.java.JavaPlugin.class.getDeclaredField("allowsLifecycleRegistration");
+        allows.setAccessible(true);
+        allows.setBoolean(this.plugin, true);
+
+        this.manager.trackCommand(this.command("early"));
+        this.manager.flushRegistrations();
+        this.messages.clear();
+
+        this.manager.trackCommand(this.command("second"));
+
+        assertFalse(this.messages.stream().anyMatch(m -> m.contains("dynamically")), String.valueOf(this.messages));
+    }
+
     // ------------------------------------------------------------------
     // Graceful degradation
     // ------------------------------------------------------------------

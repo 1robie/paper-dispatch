@@ -2,8 +2,11 @@ package fr.robie.paperdispatch.command;
 
 import com.google.common.base.Preconditions;
 import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import fr.robie.paperdispatch.flag.Flag;
 import fr.robie.paperdispatch.requirement.CommandRequirement;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
+import net.kyori.adventure.text.Component;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -180,6 +183,26 @@ public abstract class BaseCommand<T extends Plugin> extends SubCommand<T> {
         @NotNull
         public BaseCommandBuilder<T> permission(@NotNull String permission) {
             return (BaseCommandBuilder<T>) super.permission(permission);
+        }
+
+        @Override
+        @NotNull
+        public BaseCommandBuilder<T> permission(@NotNull String permission, @Nullable Component denyMessage) {
+            return (BaseCommandBuilder<T>) super.permission(permission, denyMessage);
+        }
+
+        @Override
+        @NotNull
+        public <U> BaseCommandBuilder<T> addRequiredArgument(@NotNull String name, @NotNull ArgumentType<U> type,
+                                                             @Nullable SuggestionProvider<CommandSourceStack> suggestions) {
+            return (BaseCommandBuilder<T>) super.addRequiredArgument(name, type, suggestions);
+        }
+
+        @Override
+        @NotNull
+        public <U> BaseCommandBuilder<T> addOptionalArgument(@NotNull String name, @NotNull ArgumentType<U> type,
+                                                             @Nullable SuggestionProvider<CommandSourceStack> suggestions) {
+            return (BaseCommandBuilder<T>) super.addOptionalArgument(name, type, suggestions);
         }
 
         @Override

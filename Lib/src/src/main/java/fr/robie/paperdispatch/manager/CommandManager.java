@@ -70,6 +70,10 @@ public class CommandManager<T extends Plugin> implements ICommandManager<T> {
 
         this.commands.computeIfAbsent(command.getPlugin(), k -> new CopyOnWriteArrayList<>()).add(command);
 
+        if (!this.dynamicRegistrationFlushed && this.lifecycleHandlerAttached.get() && !this.isLifecycleRegistrationAllowed()) {
+            this.dynamicRegistrationFlushed = true;
+        }
+
         if (this.dynamicRegistrationFlushed) {
             this.registerCommandsDynamically(List.of(command));
             return;
