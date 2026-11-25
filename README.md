@@ -40,11 +40,11 @@ hand-building command trees.
 <dependency>
     <groupId>com.github.1robie.Paper-Dispatch</groupId>
     <artifactId>paper-dispatch</artifactId>
-    <version>1.0.3</version>
+    <version>1.2.0</version>
 </dependency>
 ```
 
-> Replace `1.0.3` with the [latest release tag](https://github.com/1robie/paper-dispatch/releases).
+> Replace `1.2.0` with the [latest release tag](https://github.com/1robie/paper-dispatch/releases).
 
 ### 3. Shade **and relocate**
 
@@ -193,6 +193,36 @@ dispatch.getSender();           // who typed it — use for feedback and permiss
 dispatch.getSenderAsPlayer();   // the same, as a Player, or null from console
 dispatch.getExecutor();         // the entity acting, which /execute as can change
 dispatch.getLocation();         // where it runs, which /execute positioned can change
+```
+
+### Permission with a deny message
+
+A plain requirement hides the command from senders who fail it. Give it a message instead and the command stays
+visible: a sender failing it gets the message, for the command and every sub-command under it.
+
+```java
+BaseCommand.builder(this, "admin")
+        .permission("myplugin.admin", Component.text("You are not an admin", NamedTextColor.RED))
+        .addSubCommand(...)
+        .build();
+
+// any requirement
+CommandRequirement.withDenyMessage(myRequirement, Component.text("Not now"));
+```
+
+### Argument suggestions
+
+```java
+.addRequiredArgument("reason", StringArgumentType.word(), StaticSuggestions.of("cheat", "chat"))
+.addOptionalArgument("mode", StringArgumentType.word(), StaticSuggestions.of(Map.of(
+        "fast", Component.text("Skips validation"),
+        "safe", Component.text("Checks every entry"))))
+```
+
+### Usage lines
+
+```java
+command.getUsages(); // ["punish <target> [days] [--silent]", "punish history <target>"]
 ```
 
 ---
