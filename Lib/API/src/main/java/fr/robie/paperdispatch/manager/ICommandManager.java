@@ -168,6 +168,19 @@ public interface ICommandManager<T extends Plugin> {
      */
     void unregisterReloadableCommands();
 
+    /**
+     * Runs {@code action}, then registers the commands it tracked and sends the command tree to
+     * players once, instead of once per command tracked or removed after the plugin enabled.
+     * <p>Use it around a reload that removes and tracks many commands, however many ticks it
+     * takes. Batches may nest: the work happens when the outermost one ends, even if
+     * {@code action} throws.
+     *
+     * @param action tracks and removes commands
+     */
+    default void batch(@NotNull Runnable action) {
+        action.run();
+    }
+
 
     /**
      * @param command the command to track

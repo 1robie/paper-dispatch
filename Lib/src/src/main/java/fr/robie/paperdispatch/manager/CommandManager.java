@@ -37,6 +37,13 @@ public class CommandManager<T extends Plugin> implements ICommandManager<T> {
 
     private final AtomicBoolean missingLifecycleFieldWarned = new AtomicBoolean(false);
 
+    private final AtomicBoolean syncScheduled = new AtomicBoolean(false);
+
+    private final Object batchLock = new Object();
+    private int batchDepth;
+    private final List<BaseCommand<?>> batchedRegistrations = new ArrayList<>();
+    private boolean batchedSync;
+
     /**
      * A command's identity in the Brigadier tree, snapshotted so a queued removal survives
      * the command being dropped from {@link #commands}.
@@ -75,6 +82,12 @@ public class CommandManager<T extends Plugin> implements ICommandManager<T> {
         }
 
         if (this.dynamicRegistrationFlushed) {
+            synchronized (this.batchLock) {
+                if (this.batchDepth > 0) {
+                    this.batchedRegistrations.add(command);
+                    return;
+                }
+            }
             this.registerCommandsDynamically(List.of(command));
             return;
         }
@@ -682,19 +695,65 @@ public class CommandManager<T extends Plugin> implements ICommandManager<T> {
     }
 
     /**
-     * Refreshes the command tree for all online players.
+     * Refreshes the command tree for all online players, once for every change made in the same
+     * tick, or once at the end of a {@link #batch(Runnable)}.
      * <p>
-     * {@code CraftServer#syncCommands} mutates server-global state and must run on the main
-     * thread, but this class is documented as usable from async plugin-load contexts — so
-     * hop onto the global region scheduler when called off-thread rather than corrupting
-     * the dispatcher from a worker.
+     * Each refresh sends the whole tree to every player, so a reload that tracks or removes
+     * many commands one by one asks for it many times. The refresh runs on the next tick of the
+     * global region scheduler, and is asked for only if none is waiting. Running it there also
+     * keeps {@code CraftServer#syncCommands}, which mutates server-global state, off async
+     * plugin-load threads. When the plugin can no longer schedule (it is disabling), it runs
+     * at once on the main thread.
      */
+    @Override
+    public void batch(@NotNull Runnable action) {
+        synchronized (this.batchLock) {
+            this.batchDepth++;
+        }
+        try {
+            action.run();
+        } finally {
+            this.endBatch();
+        }
+    }
+
+    private void endBatch() {
+        List<BaseCommand<?>> toRegister;
+        boolean sync;
+        synchronized (this.batchLock) {
+            this.batchDepth--;
+            if (this.batchDepth > 0) return;
+            toRegister = new ArrayList<>(this.batchedRegistrations);
+            this.batchedRegistrations.clear();
+            sync = this.batchedSync;
+            this.batchedSync = false;
+        }
+        toRegister.removeIf(command -> !this.isRegistered(command));
+        if (!toRegister.isEmpty()) this.registerCommandsDynamically(toRegister);
+        else if (sync) this.syncCommands();
+    }
+
     private void syncCommands() {
-        if (!Bukkit.isPrimaryThread()) {
-            Bukkit.getGlobalRegionScheduler().run(this.plugin, task -> this.syncCommandsNow());
+        synchronized (this.batchLock) {
+            if (this.batchDepth > 0) {
+                this.batchedSync = true;
+                return;
+            }
+        }
+        if (!this.syncScheduled.compareAndSet(false, true)) {
             return;
         }
-        this.syncCommandsNow();
+        try {
+            Bukkit.getGlobalRegionScheduler().run(this.plugin, task -> {
+                this.syncScheduled.set(false);
+                this.syncCommandsNow();
+            });
+        } catch (RuntimeException e) {
+            this.syncScheduled.set(false);
+            if (Bukkit.isPrimaryThread()) {
+                this.syncCommandsNow();
+            }
+        }
     }
 
     private void syncCommandsNow() {

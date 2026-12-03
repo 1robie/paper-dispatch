@@ -381,6 +381,111 @@ class CommandManagerTest {
         assertFalse(this.messages.stream().anyMatch(m -> m.contains("dynamically")), String.valueOf(this.messages));
     }
 
+    @Test
+    @DisplayName("Several changes in one tick send the command tree once, on the next tick")
+    void testSyncsAreMergedIntoOnePerTick() throws ReflectiveOperationException {
+        java.lang.reflect.Method sync = CommandManager.class.getDeclaredMethod("syncCommands");
+        sync.setAccessible(true);
+        this.warnings.clear();
+
+        sync.invoke(this.manager);
+        sync.invoke(this.manager);
+        sync.invoke(this.manager);
+        assertEquals(0, this.syncWarnings(), "nothing is sent before the tick ends: " + this.warnings);
+
+        MockBukkit.getMock().getScheduler().performOneTick();
+        assertEquals(1, this.syncWarnings(), String.valueOf(this.warnings));
+
+        sync.invoke(this.manager);
+        MockBukkit.getMock().getScheduler().performOneTick();
+        assertEquals(2, this.syncWarnings(), "a later change sends the tree again: " + this.warnings);
+    }
+
+    @Test
+    @DisplayName("A batch sends the command tree only when it ends, however many ticks it spans")
+    void testBatchSyncsOnlyAtItsEnd() throws ReflectiveOperationException {
+        java.lang.reflect.Method sync = CommandManager.class.getDeclaredMethod("syncCommands");
+        sync.setAccessible(true);
+        this.warnings.clear();
+
+        this.manager.batch(() -> {
+            try {
+                sync.invoke(this.manager);
+                MockBukkit.getMock().getScheduler().performTicks(5);
+                sync.invoke(this.manager);
+                MockBukkit.getMock().getScheduler().performTicks(5);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+            assertEquals(0, this.syncWarnings(), "nothing is sent while the batch runs: " + this.warnings);
+        });
+
+        MockBukkit.getMock().getScheduler().performOneTick();
+        assertEquals(1, this.syncWarnings(), String.valueOf(this.warnings));
+    }
+
+    @Test
+    @DisplayName("Commands tracked in a batch after the lifecycle window are registered together when it ends")
+    void testBatchRegistersOnceAtTheEnd() throws ReflectiveOperationException {
+        this.closeLifecycleWindow();
+
+        this.manager.batch(() -> {
+            this.manager.trackCommand(this.command("one"));
+            this.manager.batch(() -> this.manager.trackCommand(this.command("two")));
+            this.manager.trackCommand(this.command("three"));
+            assertFalse(this.messages.stream().anyMatch(m -> m.contains("dynamically")), "nothing is registered inside the batch: " + this.messages);
+        });
+
+        assertEquals(1, this.messages.stream().filter(m -> m.contains("Registering 3 commands dynamically")).count(), String.valueOf(this.messages));
+        assertEquals(0, this.messages.stream().filter(m -> m.contains("Registering 1 commands dynamically")).count(), String.valueOf(this.messages));
+    }
+
+    @Test
+    @DisplayName("A batch whose action throws still registers what it tracked, and rethrows")
+    void testBatchEndsWhenTheActionThrows() throws ReflectiveOperationException {
+        this.closeLifecycleWindow();
+
+        assertThrows(IllegalStateException.class, () -> this.manager.batch(() -> {
+            this.manager.trackCommand(this.command("one"));
+            throw new IllegalStateException("boom");
+        }));
+        assertTrue(this.messages.stream().anyMatch(m -> m.contains("Registering 1 commands dynamically")), String.valueOf(this.messages));
+
+        this.messages.clear();
+        this.manager.trackCommand(this.command("after"));
+        assertTrue(this.messages.stream().anyMatch(m -> m.contains("Registering 1 commands dynamically")),
+                "the batch is over, so a command registers at once again: " + this.messages);
+    }
+
+    @Test
+    @DisplayName("A command tracked then removed in a batch is not registered")
+    void testBatchSkipsCommandsRemovedBeforeItEnds() throws ReflectiveOperationException {
+        this.closeLifecycleWindow();
+
+        this.manager.batch(() -> {
+            BaseCommand<?> gone = this.command("gone");
+            this.manager.trackCommand(gone);
+            this.manager.unregisterCommand(gone);
+            this.manager.trackCommand(this.command("kept"));
+        });
+
+        assertTrue(this.messages.stream().anyMatch(m -> m.contains("Registering 1 commands dynamically")), String.valueOf(this.messages));
+    }
+
+    private void closeLifecycleWindow() throws ReflectiveOperationException {
+        java.lang.reflect.Field allows = org.bukkit.plugin.java.JavaPlugin.class.getDeclaredField("allowsLifecycleRegistration");
+        allows.setAccessible(true);
+        allows.setBoolean(this.plugin, true);
+        this.manager.trackCommand(this.command("early"));
+        this.manager.flushRegistrations();
+        allows.setBoolean(this.plugin, false);
+        this.messages.clear();
+    }
+
+    private long syncWarnings() {
+        return this.warnings.stream().filter(w -> w.contains("Failed to sync commands")).count();
+    }
+
     // ------------------------------------------------------------------
     // Graceful degradation
     // ------------------------------------------------------------------
