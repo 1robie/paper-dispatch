@@ -343,7 +343,7 @@ public class CommandManager<T extends Plugin> implements ICommandManager<T> {
     public void flushRegistrations() {
         if (this.isLifecycleRegistrationAllowed()) {
             int totalCommands = this.commands.values().stream().mapToInt(List::size).sum();
-            this.logger.info("Registering " + totalCommands + " commands via lifecycle events...");
+            this.logger.fine("Registering " + totalCommands + " commands via lifecycle events...");
             this.attachLifecycleHandler();
         } else {
             this.registerCommandsDynamically(this.allTrackedCommands());
@@ -476,7 +476,7 @@ public class CommandManager<T extends Plugin> implements ICommandManager<T> {
         if (toRegister.isEmpty()) {
             return;
         }
-        this.logger.info("Registering " + toRegister.size() + " commands dynamically...");
+        this.logger.fine("Registering " + toRegister.size() + " commands dynamically...");
 
         final PaperCommandsHandles handles;
         try {
@@ -522,7 +522,7 @@ public class CommandManager<T extends Plugin> implements ICommandManager<T> {
                     );
                 }
             }
-            this.logger.info("Commands registered dynamically!");
+            this.logger.fine("Commands registered dynamically!");
         } finally {
             try {
                 handles.invalidField.setBoolean(handles.instance, wasInvalid);
@@ -537,7 +537,7 @@ public class CommandManager<T extends Plugin> implements ICommandManager<T> {
     @Override
     public void unregisterReloadableCommands() {
         if (this.isLifecycleRegistrationAllowed()) {
-            this.logger.info("Queueing reloadable commands for removal on the next COMMANDS event...");
+            this.logger.fine("Queueing reloadable commands for removal on the next COMMANDS event...");
 
             int queued = 0;
             for (BaseCommand<?> command : this.allTrackedCommands()) {
@@ -550,7 +550,7 @@ public class CommandManager<T extends Plugin> implements ICommandManager<T> {
             this.attachLifecycleHandler();
             this.purgeReloadableCommands();
 
-            this.logger.info("Queued " + queued + " reloadable commands for removal.");
+            this.logger.fine("Queued " + queued + " reloadable commands for removal.");
         } else {
             this.unregisterCommandsDynamically();
         }
@@ -582,7 +582,7 @@ public class CommandManager<T extends Plugin> implements ICommandManager<T> {
     }
 
     private void unregisterCommandsDynamically() {
-        this.logger.info("Unregistering commands dynamically...");
+        this.logger.fine("Unregistering commands dynamically...");
 
         final PaperCommandsHandles handles;
         final RootCommandNode<CommandSourceStack> root;
@@ -603,7 +603,7 @@ public class CommandManager<T extends Plugin> implements ICommandManager<T> {
 
         this.purgeReloadableCommands();
 
-        this.logger.info("Commands unregistered dynamically!");
+        this.logger.fine("Commands unregistered dynamically!");
 
         this.syncCommands();
     }

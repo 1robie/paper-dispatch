@@ -472,6 +472,26 @@ class CommandManagerTest {
         assertTrue(this.messages.stream().anyMatch(m -> m.contains("Registering 1 commands dynamically")), String.valueOf(this.messages));
     }
 
+    @Test
+    @DisplayName("Registering and removing commands logs its progress below INFO, so a reload does not fill the console")
+    void testProgressIsNotLoggedAtInfo() throws ReflectiveOperationException {
+        List<String> info = new ArrayList<>();
+        CommandManager<Plugin> quiet = new CommandManager<>(this.plugin, (level, message) -> {
+            if (level.intValue() == Level.INFO.intValue()) info.add(message);
+        });
+        java.lang.reflect.Field allows = org.bukkit.plugin.java.JavaPlugin.class.getDeclaredField("allowsLifecycleRegistration");
+        allows.setAccessible(true);
+        allows.setBoolean(this.plugin, true);
+        quiet.trackCommand(this.command("early").setReloadable(true));
+        quiet.flushRegistrations();
+        allows.setBoolean(this.plugin, false);
+
+        quiet.trackCommand(this.command("late"));
+        quiet.unregisterReloadableCommands();
+
+        assertTrue(info.isEmpty(), String.valueOf(info));
+    }
+
     private void closeLifecycleWindow() throws ReflectiveOperationException {
         java.lang.reflect.Field allows = org.bukkit.plugin.java.JavaPlugin.class.getDeclaredField("allowsLifecycleRegistration");
         allows.setAccessible(true);
