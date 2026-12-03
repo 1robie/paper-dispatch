@@ -40,11 +40,11 @@ hand-building command trees.
 <dependency>
     <groupId>com.github.1robie.Paper-Dispatch</groupId>
     <artifactId>paper-dispatch</artifactId>
-    <version>1.2.0</version>
+    <version>1.2.1</version>
 </dependency>
 ```
 
-> Replace `1.2.0` with the [latest release tag](https://github.com/1robie/paper-dispatch/releases).
+> Replace `1.2.1` with the [latest release tag](https://github.com/1robie/paper-dispatch/releases).
 
 ### 3. Shade **and relocate**
 
@@ -102,6 +102,18 @@ public class MyPlugin extends JavaPlugin {
 Registration is two-phase: `trackCommand` records a command, `flushRegistrations` pushes the
 tracked set to the server. Commands tracked after the flush are still registered, so the
 ordering is not load-bearing.
+
+Every change after the server started sends the command tree to online players again; changes
+made in the same tick share one send. Wrap a reload in `batch` to send it once, however many ticks
+it takes:
+
+```java
+this.commands.batch(() -> {
+    this.commands.unregisterReloadableCommands();
+    this.loadCommandsFromConfig();
+    this.commands.flushRegistrations();
+});
+```
 
 > The older names `registerCommand` / `registerCommands` / `unregisterCommands()` still work but
 > are deprecated. They were easy to mix up: `registerCommand` never touched the server, and
